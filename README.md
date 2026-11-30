@@ -1,4 +1,4 @@
-# 0xDEAD Protocol (DEAD)
+# 0xDEAD Protocol
 
 A minimal binary TCP protocol on port **57005** (`0xDEAD`) with an 8-byte Big-Endian header, CRC-16 checksums, and an interactive CLI client (`deadcat`), built in Go *just for fun*.
 
