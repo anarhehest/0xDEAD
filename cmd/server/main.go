@@ -3,6 +3,7 @@ package main
 import (
 	"dead/pkg/dead"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -82,14 +83,15 @@ func handleClient(conn net.Conn) {
 func main() {
 	// Derive the port from the shared constant so client and server
 	// cannot drift if DefaultPort changes.
-	addr := fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort)
-	ln, err := net.Listen("tcp", addr)
+	addr := flag.String("addr", fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort), "Listen address")
+	flag.Parse()
+	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatalf("listen: %v", err)
 	}
 	defer ln.Close()
 
-	log.Printf("[*] 0xDEAD server listening on %s...", addr)
+	log.Printf("[*] 0xDEAD server listening on %s", *addr)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
