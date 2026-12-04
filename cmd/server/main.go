@@ -2,10 +2,19 @@ package main
 
 import (
 	"dead/pkg/dead"
+	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand"
 	"net"
+	"time"
+)
+
+const (
+	// idleTimeout is the maximum silence allowed from a client before
+	// the server drops the connection. Prevents goroutine and fd leaks.
+	idleTimeout = 30 * time.Second
 )
 
 var quotes = []string{
@@ -16,15 +25,26 @@ var quotes = []string{
 
 func handleClient(conn net.Conn) {
 	defer conn.Close()
-	fmt.Printf("[+] connection from %s\n", conn.RemoteAddr())
+	log.Printf("[+] connection from %s", conn.RemoteAddr())
 
 	for {
+		// Each iteration is one request/response. Deadlines are refreshed
+		// per step so that a slow response does not eat the next read's
+		// budget, and an idle client is dropped after idleTimeout.
+		_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
+
 		op, payload, err := dead.ReadPacket(conn)
 		if err != nil {
-			if err != io.EOF {
-				fmt.Println("[!] error:", err)
+			var ne net.Error
+			switch {
+			case errors.As(err, &ne) && ne.Timeout():
+				log.Printf("[*] %s: idle timeout", conn.RemoteAddr())
+			case errors.Is(err, io.EOF):
+				// Normal termination: peer closed without 0xFF.
+			default:
+				log.Printf("[!] %s: read error: %v", conn.RemoteAddr(), err)
 			}
-			break
+			return
 		}
 
 		var respOp uint8
@@ -44,32 +64,40 @@ func handleClient(conn net.Conn) {
 			respOp = dead.OpFortune
 			respData = []byte(quotes[rand.Intn(len(quotes))])
 		case dead.OpBye:
-			fmt.Println("[*] client set 0xFF (RIP); closing")
+			log.Printf("[*] %s: client sent 0xFF (RIP); closing", conn.RemoteAddr())
 			return
 		default:
 			respOp = dead.OpError
 			respData = []byte("UNKNOWN_OPCODE")
 		}
 
+		_ = conn.SetWriteDeadline(time.Now().Add(idleTimeout))
 		if err := dead.WritePacket(conn, respOp, respData); err != nil {
-			fmt.Println("[!] write error:", err)
-			break
+			log.Printf("[!] %s: write error: %v", conn.RemoteAddr(), err)
+			return
 		}
 	}
 }
 
 func main() {
+	// Derive the port from the shared constant so client and server
+	// cannot drift if DefaultPort changes.
 	addr := fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort)
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		panic(err)
+		log.Fatalf("listen: %v", err)
 	}
 	defer ln.Close()
 
-	fmt.Printf("[*] 0xDEAD server listening on %s...\n", addr)
+	log.Printf("[*] 0xDEAD server listening on %s...", addr)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			log.Printf("accept: %v", err)
+			time.Sleep(50 * time.Millisecond)
 			continue
 		}
 		go handleClient(conn)

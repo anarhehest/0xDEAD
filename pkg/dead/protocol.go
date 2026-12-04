@@ -6,10 +6,12 @@ import (
 	"io"
 )
 
+const headerPrefixLen = 6
+
 const (
 	DefaultPort = 0xDEAD // 57005
 	Magic       = 0xDEAD
-	Version     = 0x01
+	Version     = 0x02
 
 	OpPing    uint8 = 0x01
 	OpPong    uint8 = 0x02
@@ -19,6 +21,18 @@ const (
 	OpBye     uint8 = 0xFF
 )
 
+// Header is the fixed-size (8-byte) wire header.
+//
+// Wire layout (Big-Endian):
+//
+//	offset 0: Magic    uint16  // 0xDEAD
+//	offset 2: Version  uint8   // 0x02
+//	offset 3: OpCode   uint8
+//	offset 4: Length   uint16  // payload length in bytes, ≤ 0xFFFF
+//	offset 6: Checksum uint16  // CRC-16/CCITT-FALSE over prefix[0:6] || payload
+//
+// DO NOT REORDER FIELDS: binary.Write serializes in declaration order,
+// and the wire format is part of the protocol contract.
 type Header struct {
 	Magic    uint16
 	Version  uint8
@@ -27,12 +41,11 @@ type Header struct {
 	Checksum uint16
 }
 
-func CalcChecksum(data []byte) uint16 {
-	crc := uint16(0xFFFF)
+func crc16Update(crc uint16, data []byte) uint16 {
 	for _, b := range data {
 		crc ^= uint16(b) << 8
 		for i := 0; i < 8; i++ {
-			if (crc & 0x8000) != 0 {
+			if crc&0x8000 != 0 {
 				crc = (crc << 1) ^ 0x1021
 			} else {
 				crc <<= 1
@@ -42,13 +55,30 @@ func CalcChecksum(data []byte) uint16 {
 	return crc
 }
 
+func CalcChecksum(data []byte) uint16 {
+	return crc16Update(0xFFFF, data)
+}
+
 func WritePacket(w io.Writer, op uint8, payload []byte) error {
+	if len(payload) > 0xFFFF {
+		return errors.New("payload too large")
+	}
+
+	var prefix [headerPrefixLen]byte
+	binary.BigEndian.PutUint16(prefix[0:2], Magic)
+	prefix[2] = Version
+	prefix[3] = op
+	binary.BigEndian.PutUint16(prefix[4:6], uint16(len(payload)))
+
+	crc := crc16Update(0xFFFF, prefix[:])
+	crc = crc16Update(crc, payload)
+
 	hdr := Header{
 		Magic:    Magic,
 		Version:  Version,
 		OpCode:   op,
 		Length:   uint16(len(payload)),
-		Checksum: CalcChecksum(payload),
+		Checksum: crc,
 	}
 	if err := binary.Write(w, binary.BigEndian, hdr); err != nil {
 		return err
@@ -78,7 +108,16 @@ func ReadPacket(r io.Reader) (uint8, []byte, error) {
 		}
 	}
 
-	if CalcChecksum(payload) != hdr.Checksum {
+	var prefix [headerPrefixLen]byte
+	binary.BigEndian.PutUint16(prefix[0:2], hdr.Magic)
+	prefix[2] = hdr.Version
+	prefix[3] = hdr.OpCode
+	binary.BigEndian.PutUint16(prefix[4:6], hdr.Length)
+
+	crc := crc16Update(0xFFFF, prefix[:])
+	crc = crc16Update(crc, payload)
+
+	if crc != hdr.Checksum {
 		return 0, nil, errors.New("checksum mismatch")
 	}
 

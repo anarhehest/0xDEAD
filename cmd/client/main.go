@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"dead/pkg/dead"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"net"
@@ -11,6 +12,8 @@ import (
 	"strings"
 	"time"
 )
+
+const requestTimeout = 5 * time.Second
 
 func printHelp() {
 	fmt.Println(`Available commands:
@@ -66,17 +69,29 @@ func executeCommand(conn net.Conn, line string, showHex bool) bool {
 		return true
 	}
 
+	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
 	start := time.Now()
 	if err := dead.WritePacket(conn, op, payload); err != nil {
 		fmt.Println("[!] send error:", err)
 		return false
 	}
 
+	_ = conn.SetReadDeadline(time.Now().Add(requestTimeout))
 	respOp, respData, err := dead.ReadPacket(conn)
 	rtt := time.Since(start)
 	if err != nil {
-		fmt.Println("[!] receive error:", err)
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() {
+			fmt.Printf("[!] receive error: timeout (no reply in %v)\n", requestTimeout)
+		} else {
+			fmt.Println("[!] receive error:", err)
+		}
 		return false
+	}
+
+	if respOp == dead.OpError {
+		fmt.Printf("[!] server error: %s\n", string(respData))
+		return true
 	}
 
 	fmt.Printf("[OpCode: 0X%02X | %d bytes | %v]\n", respOp, len(respData), rtt.Round(time.Microsecond))
@@ -105,13 +120,18 @@ func main() {
 	defer conn.Close()
 
 	if *cmd != "" {
-		executeCommand(conn, *cmd, *showHex)
-		_ = dead.WritePacket(conn, dead.OpBye, nil)
+		if executeCommand(conn, *cmd, *showHex) {
+			_ = dead.WritePacket(conn, dead.OpBye, nil)
+		}
 		return
 	}
 
 	fmt.Printf("connected to 0xDEAD server at %s\ntype 'help' for commands\n\n", addr)
 	scanner := bufio.NewScanner(os.Stdin)
+	// 128 KiB > 64 KiB payload limit + command prefix, so an echo with a
+	// near-limit payload does not fail in Scanner.Err() before WritePacket
+	// gets a chance to report "payload too large".
+	scanner.Buffer(make([]byte, 0, 64*1024), 128*1024)
 
 	for {
 		fmt.Print("0xDEAD> ")

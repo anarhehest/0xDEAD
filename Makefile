@@ -6,25 +6,25 @@ CLIENT_BIN = $(BINARY_DIR)/deadcat
 
 all: test build
 
-build:
+build: ## Build server and client binaries into bin/
 	@mkdir -p $(BINARY_DIR)
 	go build -o $(SERVER_BIN) ./cmd/server
 	go build -o $(CLIENT_BIN) ./cmd/client
 
-run-server:
+run-server: ## Run the server (go run)
 	go run ./cmd/server
 
-run-client:
+run-client: ## Run the interactive client with --hex
 	go run ./cmd/client --hex
 
-test:
+test: ## Run tests with -race -cover
 	go test -v -race -cover ./...
 
-vet:
+vet: ## Run go vet
 	go vet ./...
 
-clean:
+clean: ## Remove bin/ and coverage.out
 	rm -rf $(BINARY_DIR) coverage.out
 
-help:
-	@grep -E '^## ' Makefile | sed -e 's/## //' | column -t -s ':'
+help: ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-15s %s\n", $$1, $$2}'
