@@ -41,8 +41,11 @@ class ProtocolError(Exception):
 
 
 def pack(op: int, payload: bytes = b"") -> bytes:
-    prefix = struct.pack(">HBBH", MAGIC, VERSION, op, len(payload))
-    return prefix + struct.pack(">H", binascii.crc_hqx(prefix + payload, 0xFFFF)) + payload
+    if len(payload) > 0xFFFF:
+        raise ValueError("payload too large")
+    prefix = struct.pack(HEADER_FMT, MAGIC, VERSION, op, len(payload))
+    crc = binascii.crc_hqx(prefix + payload, 0xFFFF)
+    return prefix + struct.pack(CRC_FMT, crc) + payload
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -56,14 +59,18 @@ def _recv_exact(sock: socket.socket, n: int) -> bytes:
 
 
 def unpack(sock: socket.socket) -> tuple[int, bytes]:
-    hdr = sock.recv(8)
-    magic, ver, op, ln, want = struct.unpack(">HBBHH", hdr)
-    assert magic == MAGIC and ver == VERSION, "bad magic/version"
-    payload = b""
-    while len(payload) < ln:
-        payload += sock.recv(ln - len(payload))
-    prefix = struct.pack(">HBBH", magic, ver, op, ln)
-    assert binascii.crc_hqx(prefix + payload, 0xFFFF) == want, "crc mismatch"
+    raw = _recv_exact(sock, 8)
+    magic, ver, op, length = struct.unpack(HEADER_FMT, raw[:6])
+    (want_crc,) = struct.unpack(CRC_FMT, raw[6:8])
+
+    if magic != MAGIC or ver != VERSION:
+        raise ProtocolError(f"bad magic/version: 0x{magic:04X}/0x{ver:02X}")
+
+    payload = _recv_exact(sock, length) if length else b""
+    prefix = struct.pack(HEADER_FMT, magic, ver, op, length)
+    got_crc = binascii.crc_hqx(prefix + payload, 0xFFFF)
+    if got_crc != want_crc:
+        raise ProtocolError(f"crc mismatch: got 0x{got_crc:04X}, want 0x{want_crc:04X}")
     return op, payload
 
 
@@ -108,7 +115,7 @@ def execute(sock: socket.socket, line: str, show_hex: bool) -> bool:
         payload = sub[1].encode() if len(sub) > 1 else b""
         want = None # raw: caller decides what to expect
     else:
-        print("[!] unknown command {cmd}; type 'help' for list")
+        print(f"[!] unknown command {cmd}; type 'help' for list")
         return True
 
     start = time.monotonic()
