@@ -1,0 +1,9 @@
+[project]
+name = "dead-tests"
+version = "0.0.0"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["slow: takes >5s (idle timeout, etc.)"]
