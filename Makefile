@@ -21,7 +21,7 @@ test: ## Run tests with -race -cover
 	go test -v -race -cover ./...
 
 test-py: ## Run the Python reference client against a running server
-	python3 deadcat.py --cmd ping
+	.venv/bin/pytest -v
 
 vet: ## Run go vet
 	go vet ./...

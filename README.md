@@ -2,10 +2,46 @@
 
 A minimal binary TCP protocol on port **57005** (`0xDEAD`) with an 8-byte Big-Endian header, CRC-16 checksums, and an interactive CLI client (`deadcat`), built in Go *just for fun*.
 
+Two clients ship with the repo:
+
+- `bin/deadcat` — the Go client (primary).
+- `deadcat.py` — a stdlib-only Python reference client. Same wire format, no dependencies. Useful for cross-checking the spec and as a starting point for clients in other languages.
+
 ```bash
 make build && ./bin/dead-server   # start server
-./bin/deadcat --hex               # start CLI client
+./bin/deadcat --hex               # start Go client
+python3 deadcat.py                # start Python client
 ```
+
+## Usage
+
+### Server
+
+```bash
+./bin/dead-server                      # listens on 127.0.0.1:57005
+./bin/dead-server -addr 0.0.0.0:9000   # custom bind address
+```
+
+### Client
+
+```bash
+./bin/deadcat --hex                    # interactive REPL
+./bin/deadcat --cmd ping               # one-shot, exit
+./bin/deadcat --host 10.0.0.5 --port 9000
+```
+
+Inside the REPL:
+
+```
+ping              - Send 0x01 (PING) and measure RTT
+echo <text>       - Send 0x10 (ECHO) with payload and get it reversed
+fortune           - Send 0x42 (FORTUNE) to get a quote
+raw <hex> [text]  - Send custom OpCode (e.g. "raw 99 test")
+help              - Show this message
+exit / quit       - Send 0xFF (RIP) and disconnect
+```
+
+The Python client supports the same commands via --cmd and the REPL.
 
 ## Wire format
 
@@ -40,3 +76,43 @@ Unknown opcodes receive 0xEE with body UNKNOWN_OPCODE.
 
 * server: 30s idle read timeout; exceeding it closes the connection.
 * client: 5s write + read timeout per request.
+
+## Testing
+
+Go unit tests (protocol round-trip, CRC properties, wire layout, corrupted headers):
+
+```bash
+make test
+```
+
+Black-box tests against a real server process (accept loop, idle timeout, corrupted CRC, unknown opcodes):
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install pytest hypothesis
+make build
+pytest -v                # all, ~30s (includes idle-timeout test)
+pytest -v -m "not slow"  # fast subset, ~1s
+```
+
+## Project layout
+
+```
+cmd/server/       Go server binary
+cmd/client/       Go client binary (deadcat)
+pkg/dead/         Protocol implementation: framing, CRC, Read/Write
+deadcat.py        Python reference client (stdlib only)
+tests/            Pytest black-box tests
+```
+
+## Make targets
+
+```bash
+make            # test + build
+make build      # build bin/dead-server and bin/deadcat
+make test       # go test -race -cover
+make test-py    # pytest against a running server
+make vet        # go vet
+make clean      # remove bin/, coverage.out
+make help       # list all targets
+```
