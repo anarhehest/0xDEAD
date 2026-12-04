@@ -126,7 +126,7 @@ def execute(sock: socket.socket, line: str, show_hex: bool) -> bool:
         print(f"[!] receive error: timeout (no reply in {REQUEST_TIMEOUT:g}s)")
         return False
     except (ProtocolError, ConnectionError) as e:
-        print("[!] receive error: {e}")
+        print(f"[!] receive error: {e}")
         return False
 
     rtt_ms = (time.monotonic() - start) * 1000
