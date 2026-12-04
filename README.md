@@ -25,13 +25,13 @@ The checksum covers the 6-byte header prefix (everything except the checksum fie
 
 ## OpCodes
 ```
-Code	Name	    Direction	      Payload
-0x01	PING	    client → server	  -
-0x02	PONG	    server → client	  ALIVE
-0x10	ECHO	    both	          text; server reverses bytes (not runes)
-0x42	FORTUNE	    client → server	  - (server replies with a quote)
-0xEE	ERROR	    server → client	  error text
-0xFF	BYE (RIP)	client → server	  - (graceful close)
+Code	Name      Direction         Payload
+0x01	PING      client → server   -
+0x02	PONG      server → client   ALIVE
+0x10	ECHO      both              text; server reverses bytes (not runes)
+0x42	FORTUNE   client → server   - (server replies with a quote)
+0xEE	ERROR     server → client   error text
+0xFF	BYE (RIP) client → server   - (graceful close)
 ```
 
 Unknown opcodes receive 0xEE with body UNKNOWN_OPCODE.
