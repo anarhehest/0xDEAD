@@ -20,6 +20,9 @@ run-client: ## Run the interactive client with --hex
 test: ## Run tests with -race -cover
 	go test -v -race -cover ./...
 
+test-py: ## Run the Python reference client against a running server
+	python3 deadcat.py --cmd ping
+
 vet: ## Run go vet
 	go vet ./...
 
