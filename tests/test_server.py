@@ -104,3 +104,12 @@ def test_conn_limit(request):
             c.recv(1)  # server closed immediately after accept
     finally:
         a.close(); b.close()
+
+
+def test_sigterm_closes_active_connection(server):
+    import signal
+    host, port, proc = server
+    s = _connect(server)
+    proc.send_signal(signal.SIGTERM)
+    assert s.recv(1) == b"" # server closed socket
+    assert proc.wait(timeout=5) is not None

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,8 +9,11 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"os"
+	"os/signal"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/anarhehest/0xDEAD/pkg/dead"
@@ -148,12 +152,36 @@ func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 	}
 }
 
+// drain waits up to gracePeriod for in-flight handlers to finish,
+// then force-closes the remaining connections so ReadPacket unblocks.
+func drain(live map[net.Conn]struct{}, mu *sync.Mutex, wg *sync.WaitGroup, grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return // all connections closed
+	case <-time.After(grace):
+	}
+
+	mu.Lock()
+	for conn := range live {
+		_ = conn.Close()
+	}
+	mu.Unlock()
+	<-done
+}
+
 func main() {
 	// Derive the port from the shared constant so client and server
 	// cannot drift if DefaultPort changes.
 	addr := flag.String("addr", fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort), "Listen address")
 	maxConns := flag.Int("max-conns", 256, "Max concurrent connections")
 	maxConnsPerIP := flag.Int("max-conns-per-ip", 8, "Max concurrent connections per IP")
+	gracePeriod := flag.Duration("grace", 2*time.Second, "Grace period for in-flight requests on shutdown")
 
 	flag.Parse()
 	ln, err := net.Listen("tcp", *addr)
@@ -162,13 +190,31 @@ func main() {
 	}
 	defer ln.Close()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	limiter := newConnLimiter(*maxConns, *maxConnsPerIP)
 	log.Printf("[*] 0xDEAD server listening on %s (max %d conns, %d per IP)",
 		*addr, *maxConns, *maxConnsPerIP)
+
+	go func() {
+		<-ctx.Done()
+		log.Printf("[*] shutdown: signal received; closing listener")
+		ln.Close()
+	}()
+
+	var (
+		mu   sync.Mutex
+		live = make(map[net.Conn]struct{})
+		wg   sync.WaitGroup
+	)
+
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
+				drain(live, &mu, &wg, *gracePeriod)
+				log.Printf("[*] server stopped cleanly")
 				return
 			}
 			log.Printf("accept: %v", err)
@@ -181,6 +227,18 @@ func main() {
 			conn.Close()
 			continue
 		}
-		go handleClient(conn, limiter, ip)
+
+		mu.Lock()
+		live[conn] = struct{}{}
+		wg.Add(1)
+		mu.Unlock()
+
+		go func() {
+			defer wg.Done()
+			go handleClient(conn, limiter, ip)
+			mu.Lock()
+			delete(live, conn)
+			mu.Unlock()
+		}()
 	}
 }
