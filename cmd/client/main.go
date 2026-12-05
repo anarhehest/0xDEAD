@@ -115,7 +115,7 @@ func main() {
 	addr := fmt.Sprintf("%s:%d", *host, *port)
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
-		fmt.Printf("[1] failed to connect to %s: %v\n", addr, err)
+		fmt.Printf("[!] failed to connect to %s: %v\n", addr, err)
 		os.Exit(1)
 	}
 	defer conn.Close()

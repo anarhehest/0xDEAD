@@ -173,7 +173,7 @@ def main() -> int:
                     pass
             return 0
 
-        print(f"connected to 0xDEAD server arg {args.host}:{args.port}\ntype 'help' for commands\n")
+        print(f"connected to 0xDEAD server at {args.host}:{args.port}\ntype 'help' for commands\n")
         try:
             for line in sys.stdin:
                 if not execute(sock, line, args.hex):
