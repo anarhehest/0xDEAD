@@ -74,3 +74,33 @@ def test_idle_timeout(server):
     with _connect(server) as s:
         s.settimeout(40)
         assert s.recv(1) == b""  # server closed without sending anything
+
+
+def test_conn_limit(request):
+    # Start a server with a tiny cap
+    import subprocess, socket
+    from pathlib import Path
+    import pytest
+
+    ROOT = Path(__file__).resolve().parent.parent
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    proc = subprocess.Popen(
+        [str(ROOT / "bin" / "dead-server"),
+         "-addr", f"127.0.0.1:{port}",
+         "-max-conns", "2", "-max-conns-per-ip", "2"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    request.addfinalizer(lambda: (proc.terminate(), proc.wait()))
+    import time; time.sleep(0.2)
+
+    a = socket.create_connection(("127.0.0.1", port), timeout=2)
+    b = socket.create_connection(("127.0.0.1", port), timeout=2)
+    try:
+        with pytest.raises((ConnectionResetError, ConnectionAbortedError)):
+            c = socket.create_connection(("127.0.0.1", port), timeout=2)
+            c.sendall(pack(OP_PING))
+            c.recv(1)  # server closed immediately after accept
+    finally:
+        a.close(); b.close()

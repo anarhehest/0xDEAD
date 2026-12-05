@@ -9,6 +9,8 @@ import (
 	"log"
 	"math/rand"
 	"net"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,14 +26,79 @@ var quotes = []string{
 	"To err is human; to really foul things up requires root.",
 }
 
-func handleClient(conn net.Conn) {
+type connLimiter struct {
+	total    chan struct{}
+	perIPMax int
+	mu       sync.Mutex
+	perIP    map[string]int
+}
+
+func newConnLimiter(total, perIPMax int) *connLimiter {
+	return &connLimiter{
+		total:    make(chan struct{}, total),
+		perIPMax: perIPMax,
+		perIP:    make(map[string]int),
+	}
+}
+
+func (l *connLimiter) acquire(ip string) bool {
+	select {
+	case l.total <- struct{}{}:
+	default:
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.perIP[ip] >= l.perIPMax {
+		<-l.total
+		return false
+	}
+	l.perIP[ip]++
+	return true
+}
+
+func (l *connLimiter) release(ip string) {
+	l.mu.Lock()
+	if l.perIP[ip] <= 1 {
+		delete(l.perIP, ip)
+	} else {
+		l.perIP[ip]--
+	}
+	l.mu.Unlock()
+	<-l.total
+}
+
+var (
+	rejectedTotal atomic.Uint64
+	lastRejectLog atomic.Int64
+)
+
+func logReject(ip, reason string) {
+	rejectedTotal.Add(1)
+	now := time.Now().UnixNano()
+	last := lastRejectLog.Load()
+	if now-last < int64(time.Second) {
+		return
+	}
+	if lastRejectLog.CompareAndSwap(last, now) {
+		log.Printf("[!] rejected %s: %s (total rejected: %d)",
+			ip, reason, rejectedTotal.Load())
+	}
+}
+
+func remoteIP(conn net.Conn) string {
+	host, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil {
+		return conn.RemoteAddr().String()
+	}
+	return host
+}
+
+func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 	defer conn.Close()
-	log.Printf("[+] connection from %s", conn.RemoteAddr())
+	defer limiter.release(ip)
 
 	for {
-		// Each iteration is one request/response. Deadlines are refreshed
-		// per step so that a slow response does not eat the next read's
-		// budget, and an idle client is dropped after idleTimeout.
 		_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
 
 		op, payload, err := dead.ReadPacket(conn)
@@ -84,6 +151,9 @@ func main() {
 	// Derive the port from the shared constant so client and server
 	// cannot drift if DefaultPort changes.
 	addr := flag.String("addr", fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort), "Listen address")
+	maxConns := flag.Int("max-conns", 256, "Max concurrent connections")
+	maxConnsPerIP := flag.Int("max-conns-per-ip", 8, "Max concurrent connections per IP")
+
 	flag.Parse()
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -91,7 +161,9 @@ func main() {
 	}
 	defer ln.Close()
 
-	log.Printf("[*] 0xDEAD server listening on %s", *addr)
+	limiter := newConnLimiter(*maxConns, *maxConnsPerIP)
+	log.Printf("[*] 0xDEAD server listening on %s (max %d conns, %d per IP)",
+		*addr, *maxConns, *maxConnsPerIP)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -102,6 +174,12 @@ func main() {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
-		go handleClient(conn)
+		ip := remoteIP(conn)
+		if !limiter.acquire(ip) {
+			logReject(ip, "connection limit")
+			conn.Close()
+			continue
+		}
+		go handleClient(conn, limiter, ip)
 	}
 }
