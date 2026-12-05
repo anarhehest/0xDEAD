@@ -1,7 +1,6 @@
 package main
 
 import (
-	"dead/pkg/dead"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +11,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/anarhehest/0xDEAD/pkg/dead"
 )
 
 const (

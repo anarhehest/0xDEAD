@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"dead/pkg/dead"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -11,6 +10,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/anarhehest/0xDEAD/pkg/dead"
 )
 
 const requestTimeout = 5 * time.Second
