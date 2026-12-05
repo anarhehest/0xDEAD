@@ -207,7 +207,7 @@ func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 			return
 		default:
 			respOp = dead.OpError
-			respData = []byte("UNKNOWN_OPCODE")
+			respData = dead.EncodeError(dead.ErrUnknownOpcode, dead.ErrUnknownOpcode.String())
 		}
 
 		_ = conn.SetWriteDeadline(time.Now().Add(idleTimeout))
@@ -237,8 +237,8 @@ func main() {
 	limiter := newConnLimiter(*maxConns, *maxConnsPerIP)
 	reg := newRegistry()
 
-	log.Printf("[*] 0xDEAD server listening on %s (max %d conns, %d per IP)",
-		*addr, *maxConns, *maxConnsPerIP)
+	log.Printf("[*] 0xDEAD server (v%d) listening on %s (max %d conns, %d per IP)",
+		dead.Version, *addr, *maxConns, *maxConnsPerIP)
 
 	go func() {
 		<-ctx.Done()

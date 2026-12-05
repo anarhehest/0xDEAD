@@ -45,12 +45,18 @@ The Python client supports the same commands via --cmd and the REPL.
 
 ## Wire format
 
-> **Breaking change in v2.** v1 computed CRC over the payload only; v2 covers the 6-byte header prefix as well, so v1 and v2 peers are not wire-compatible. Mixed versions fail fast on the version check.
+> **Breaking changes.**
+> - v2: CRC covers the 6-byte header prefix, not just the payload.
+> - v3: `OpError` body is `ErrorCode(1) | Text(N)` instead of a bare string.
+>
+> v1/v2/v3 peers are not wire-compatible. Mixed versions fail fast on the version check.
+
+All integers Big-Endian. Header is exactly 8 bytes.
 
 ```
 Offset  Size  Field     Notes
 0       2     Magic     always 0xDEAD
-2       1     Version   0x02
+2       1     Version   0x03
 3       1     OpCode    see table below
 4       2     Length    payload length in bytes, ≤ 0xFFFF
 6       2     Checksum  CRC-16/CCITT-FALSE (poly=0x1021, init=0xFFFF) over prefix[0:6] || payload
@@ -66,16 +72,37 @@ Code	Name      Direction         Payload
 0x02	PONG      server → client   ALIVE
 0x10	ECHO      both              text; server reverses bytes (not runes)
 0x42	FORTUNE   client → server   - (server replies with a quote)
-0xEE	ERROR     server → client   error text
+0xEE	ERROR     server → client   ErrorCode(1) | Text(N), see Error codes
 0xFF	BYE (RIP) client → server   - (graceful close)
 ```
 
-Unknown opcodes receive 0xEE with body UNKNOWN_OPCODE.
+Unknown opcodes receive `0xEE` with `ErrUnknownOpcode`.
+
+## Error codes
+
+Code	Name            Meaning
+0x01	UNKNOWN_OPCODE  Server doesn't know the OpCode
+0x02	BAD_LENGTH      Header Length doesn't match body
+0x03	RATE_LIMITED    Server is shedding load
+0x04	BAD_PAYLOAD     Payload malformed for this op
+0x05	INTERNAL        Unspecified server-side failure
 
 ## Timeouts
 
-* server: 30s idle read timeout; exceeding it closes the connection.
-* client: 5s write + read timeout per request.
+* server: 30s idle read timeout; a client silent for longer is dropped
+* server: 30s write deadline per response
+* client: 5s connect timeout, 5s per-request read/write timeout
+
+## DoS protection
+The server caps both total concurrent connections and per-IP concurrent connections. Rejections are immediate — the connection is closed without a reply, so a flood cannot turn into a backlog
+
+```
+-max-conns           default 256
+-max-conns-per-ip    default 8
+```
+
+Rejection logs are throttled to one line per second (the cumulative counter is always incremented, so you can watch the real rate in the occasional log line).
+
 
 ## Testing
 

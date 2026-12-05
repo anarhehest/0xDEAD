@@ -21,7 +21,7 @@ func printHelp() {
   ping              - Send 0x01 (PING) and measure RTT
   echo <text>       - Send 0x10 (ECHO) with payload and get it reversed
   fortune           - Send 0x42 (FORTUNE) to get a quote
-  raw <hex> <text>  - Send custom OpCode (e.g. "raw 99 test")
+  raw <hex> [text]  - Send custom OpCode (e.g. "raw 99 test")
   help              - Show this message
   exit / quit       - Send 0xFF (RIP) and disconnect`)
 }
@@ -91,7 +91,12 @@ func executeCommand(conn net.Conn, line string, showHex bool) bool {
 	}
 
 	if respOp == dead.OpError {
-		fmt.Printf("[!] server error: %s\n", string(respData))
+		code, text, err := dead.DecodeError(respData)
+		if err != nil {
+			fmt.Printf("[!] server error: malformed payload (%d bytes)\n", len(respData))
+		} else {
+			fmt.Printf("[!] server error [%s]: %s\n", code, text)
+		}
 		return true
 	}
 

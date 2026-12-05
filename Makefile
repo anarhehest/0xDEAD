@@ -2,7 +2,7 @@ BINARY_DIR = bin
 SERVER_BIN = $(BINARY_DIR)/dead-server
 CLIENT_BIN = $(BINARY_DIR)/deadcat
 
-.PHONY: all build run-server run-client test vet clean help
+.PHONY: all build run-server run-client test test-py vet clean help
 
 all: test build
 
@@ -20,7 +20,7 @@ run-client: ## Run the interactive client with --hex
 test: ## Run tests with -race -cover
 	go test -v -race -cover ./...
 
-test-py: ## Run the Python reference client against a running server
+test-py: ## Run Python black-box tests (starts its own server)
 	.venv/bin/pytest -v
 
 vet: ## Run go vet

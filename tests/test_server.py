@@ -45,12 +45,14 @@ def test_fortune_returns_known_quote(server):
         assert body in known
 
 
-def test_unknown_opcode_returns_error(server):
+def test_unknown_opcode_returns_structured_error(server):
     with _connect(server) as s:
         s.sendall(pack(0x99, b"x"))
         op, body = unpack(s)
         assert op == OP_ERROR
-        assert body == b"UNKNOWN_OPCODE"
+        assert len(body) >= 1, "error payload must include a code byte"
+        assert body[0] == 0x01, f"expected ErrUnknownOpcode (0x01), got 0x{body[0]:02X}"
+        assert body[1:] == b"UNKNOWN_OPCODE"
 
 
 def test_bye_closes_connection(server):
@@ -111,5 +113,6 @@ def test_sigterm_closes_active_connection(server):
     host, port, proc = server
     s = _connect(server)
     proc.send_signal(signal.SIGTERM)
-    assert s.recv(1) == b"" # server closed socket
-    assert proc.wait(timeout=5) is not None
+    assert s.recv(1) == b""
+    assert proc.wait(timeout=5) == 0, "server should exit cleanly on SIGTERM"
+    s.close()

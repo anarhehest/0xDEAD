@@ -11,7 +11,7 @@ const headerPrefixLen = 6
 const (
 	DefaultPort = 0xDEAD // 57005
 	Magic       = 0xDEAD
-	Version     = 0x02
+	Version     = 0x03
 
 	OpPing    uint8 = 0x01
 	OpPong    uint8 = 0x02
@@ -26,7 +26,7 @@ const (
 // Wire layout (Big-Endian):
 //
 //	offset 0: Magic    uint16  // 0xDEAD
-//	offset 2: Version  uint8   // 0x02
+//	offset 2: Version  uint8   // 0x03
 //	offset 3: OpCode   uint8
 //	offset 4: Length   uint16  // payload length in bytes, ≤ 0xFFFF
 //	offset 6: Checksum uint16  // CRC-16/CCITT-FALSE over prefix[0:6] || payload

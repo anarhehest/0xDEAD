@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Reference client for the 0xDEAD protocol (v2).
+Reference client for the 0xDEAD protocol.
 
 Stdlib only. Mirrors ./bin/deadcat: ping, echo, fortune, raw, help, exit.
 """
@@ -13,7 +13,7 @@ import sys
 import time
 
 MAGIC = 0xDEAD
-VERSION = 0x02
+VERSION = 0x03
 DEFAULT_PORT = 0xDEAD
 REQUEST_TIMEOUT = 5.0
 
@@ -105,7 +105,7 @@ def execute(sock: socket.socket, line: str, show_hex: bool) -> bool:
     elif cmd == "raw":
         sub = arg.split(" ", 1)
         try:
-            op = int(sub[0], 0x10)
+            op = int(sub[0], 16)
         except (ValueError, IndexError):
             print("[!] invalid hex opcode; usage: raw <hex> [payload]")
             return True
@@ -131,7 +131,11 @@ def execute(sock: socket.socket, line: str, show_hex: bool) -> bool:
 
     rtt_ms = (time.monotonic() - start) * 1000
     if resp_op == OP_ERROR:
-        print(f"[!] server error: {resp.decode(errors='replace')}")
+        if not resp:
+            print("[!] server error: empty payload")
+        else:
+            code, text = resp[0], resp[1:].decode(errors="replace")
+            print(f"[!] server error [0x{code:02X}]: {text}")
         return True
     if want is not None:
         try:

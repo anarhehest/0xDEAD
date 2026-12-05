@@ -17,11 +17,11 @@ func TestHeaderWireLayout(t *testing.T) {
 	// Size alone would not catch a swap of two same-width fields
 	// (e.g. Version and OpCode); compare against the exact byte layout.
 	var buf bytes.Buffer
-	hdr := Header{Magic: 0xDEAD, Version: 0x02, OpCode: 0x10, Length: 0x0005, Checksum: 0xABCD}
+	hdr := Header{Magic: 0xDEAD, Version: 0x03, OpCode: 0x10, Length: 0x0005, Checksum: 0xABCD}
 	if err := binary.Write(&buf, binary.BigEndian, hdr); err != nil {
 		t.Fatal(err)
 	}
-	want := []byte{0xDE, 0xAD, 0x02, 0x10, 0x00, 0x05, 0xAB, 0xCD}
+	want := []byte{0xDE, 0xAD, 0x03, 0x10, 0x00, 0x05, 0xAB, 0xCD}
 	if !bytes.Equal(buf.Bytes(), want) {
 		t.Fatalf("wire format changed:\n  got  %X\n  want %X", buf.Bytes(), want)
 	}
