@@ -31,6 +31,67 @@ var quotes = []string{
 	"To err is human; to really foul things up requires root.",
 }
 
+// registry tracks live connections and the handler goroutines serving
+// them, so shutdown can wait for in-flight requests and force-close
+// stragglers after a grace period.
+type registry struct {
+	mu   sync.Mutex
+	live map[net.Conn]struct{}
+	wg   sync.WaitGroup
+}
+
+func newRegistry() *registry {
+	return &registry{live: make(map[net.Conn]struct{})}
+}
+
+// add registers a connection and bumps the WaitGroup. Call before
+// spawning the handler goroutine; pair with remove via defer.
+func (r *registry) add(conn net.Conn) {
+	r.wg.Add(1)
+	r.mu.Lock()
+	r.live[conn] = struct{}{}
+	r.mu.Unlock()
+}
+
+// remove unregisters the connection and signals the WaitGroup.
+func (r *registry) remove(conn net.Conn) {
+	r.mu.Lock()
+	delete(r.live, conn)
+	r.mu.Unlock()
+	r.wg.Done()
+}
+
+// drain waits up to grace for handlers to finish on their own, then
+// force-closes the remaining connections so blocked ReadPacket calls
+// unblock and their handlers can return.
+func (r *registry) drain(grace time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		r.wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return
+	case <-time.After(grace):
+	}
+
+	r.mu.Lock()
+	n := len(r.live)
+	for conn := range r.live {
+		_ = conn.Close()
+	}
+	r.mu.Unlock()
+
+	if n > 0 {
+		log.Printf("[*] drain: force-closed %d connection(s) after %v", n, grace)
+	}
+	<-done
+}
+
+// connLimiter caps total concurrent connections and concurrent
+// connections per remote IP.
 type connLimiter struct {
 	total    chan struct{}
 	perIPMax int
@@ -102,6 +163,11 @@ func remoteIP(conn net.Conn) string {
 func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 	defer conn.Close()
 	defer limiter.release(ip)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[!] panic in handleClient (%s): %v", conn.RemoteAddr(), r)
+		}
+	}()
 
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(idleTimeout))
@@ -112,8 +178,8 @@ func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 			switch {
 			case errors.As(err, &ne) && ne.Timeout():
 				log.Printf("[*] %s: idle timeout", conn.RemoteAddr())
-			case errors.Is(err, io.EOF):
-				// Normal termination: peer closed without 0xFF.
+			case errors.Is(err, io.EOF), errors.Is(err, syscall.ECONNRESET):
+				// Normal termination: peer closed or reset without 0xFF.
 			default:
 				log.Printf("[!] %s: read error: %v", conn.RemoteAddr(), err)
 			}
@@ -152,38 +218,13 @@ func handleClient(conn net.Conn, limiter *connLimiter, ip string) {
 	}
 }
 
-// drain waits up to gracePeriod for in-flight handlers to finish,
-// then force-closes the remaining connections so ReadPacket unblocks.
-func drain(live map[net.Conn]struct{}, mu *sync.Mutex, wg *sync.WaitGroup, grace time.Duration) {
-	done := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-		return // all connections closed
-	case <-time.After(grace):
-	}
-
-	mu.Lock()
-	for conn := range live {
-		_ = conn.Close()
-	}
-	mu.Unlock()
-	<-done
-}
-
 func main() {
-	// Derive the port from the shared constant so client and server
-	// cannot drift if DefaultPort changes.
 	addr := flag.String("addr", fmt.Sprintf("127.0.0.1:%d", dead.DefaultPort), "Listen address")
 	maxConns := flag.Int("max-conns", 256, "Max concurrent connections")
 	maxConnsPerIP := flag.Int("max-conns-per-ip", 8, "Max concurrent connections per IP")
 	gracePeriod := flag.Duration("grace", 2*time.Second, "Grace period for in-flight requests on shutdown")
-
 	flag.Parse()
+
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatalf("listen: %v", err)
@@ -194,6 +235,8 @@ func main() {
 	defer stop()
 
 	limiter := newConnLimiter(*maxConns, *maxConnsPerIP)
+	reg := newRegistry()
+
 	log.Printf("[*] 0xDEAD server listening on %s (max %d conns, %d per IP)",
 		*addr, *maxConns, *maxConnsPerIP)
 
@@ -203,17 +246,11 @@ func main() {
 		ln.Close()
 	}()
 
-	var (
-		mu   sync.Mutex
-		live = make(map[net.Conn]struct{})
-		wg   sync.WaitGroup
-	)
-
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
-				drain(live, &mu, &wg, *gracePeriod)
+				reg.drain(*gracePeriod)
 				log.Printf("[*] server stopped cleanly")
 				return
 			}
@@ -221,6 +258,7 @@ func main() {
 			time.Sleep(50 * time.Millisecond)
 			continue
 		}
+
 		ip := remoteIP(conn)
 		if !limiter.acquire(ip) {
 			logReject(ip, "connection limit")
@@ -228,17 +266,10 @@ func main() {
 			continue
 		}
 
-		mu.Lock()
-		live[conn] = struct{}{}
-		wg.Add(1)
-		mu.Unlock()
-
+		reg.add(conn)
 		go func() {
-			defer wg.Done()
-			go handleClient(conn, limiter, ip)
-			mu.Lock()
-			delete(live, conn)
-			mu.Unlock()
+			defer reg.remove(conn)
+			handleClient(conn, limiter, ip)
 		}()
 	}
 }
